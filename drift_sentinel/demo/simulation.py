@@ -24,8 +24,6 @@ SLACK_BASELINE_THREADS = [
 ]
 
 SLACK_DRIFTED_THREADS = [
-    # After Slack API change: threads now ordered by creation_time ASC instead of DESC
-    # and include new fields: reactions, thread_broadcast
     {"channel": "general", "creation_time": 1700000001, "reply_count": 3, "reactions": {"thumbsup": 2}, "broadcast": False, "message": "Team standup complete"},
     {"channel": "engineering", "creation_time": 1700000002, "reply_count": 7, "reactions": {"eyes": 1}, "broadcast": True, "message": "PR review needed"},
     {"channel": "alerts", "creation_time": 1700000004, "reply_count": 2, "reactions": {}, "broadcast": False, "message": "CPU spike on prod-3"},
@@ -40,7 +38,6 @@ DB_BASELINE_RECORDS = [
 ]
 
 DB_DRIFTED_RECORDS = [
-    # After migration: date format changed to ISO 8601, currency split out, user_id renamed
     {"record_id": 1, "account_id": "acc_abc", "contact": "alice@corp.com", "registered_at": "2024-01-15T00:00:00Z", "subscription_tier": "professional", "monthly_value": {"amount": 99.0, "currency": "USD"}},
     {"record_id": 2, "account_id": "acc_def", "contact": "bob@startup.io", "registered_at": "2024-02-20T00:00:00Z", "subscription_tier": "basic", "monthly_value": {"amount": 29.0, "currency": "USD"}},
     {"record_id": 3, "account_id": "acc_ghi", "contact": "carol@enterprise.net", "registered_at": "2024-03-01T00:00:00Z", "subscription_tier": "enterprise_plus", "monthly_value": {"amount": 499.0, "currency": "USD"}},
@@ -55,7 +52,6 @@ WEATHER_BASELINE_RESPONSES = [
 ]
 
 WEATHER_DRIFTED_RESPONSES = [
-    # After API upgrade: more decimal precision, metric added, UV index added, AQI added
     {"location": "New York, NY, USA", "temperature": {"fahrenheit": 72.143, "celsius": 22.302}, "relative_humidity_pct": 65.4, "sky_condition": "Partly Cloudy", "wind": {"speed_mph": 8.3, "direction_deg": 245}, "uv_index": 4, "aqi": 42, "forecast_confidence": 0.91},
     {"location": "New York, NY, USA", "temperature": {"fahrenheit": 68.421, "celsius": 20.234}, "relative_humidity_pct": 70.1, "sky_condition": "Overcast", "wind": {"speed_mph": 12.7, "direction_deg": 198}, "uv_index": 2, "aqi": 38, "forecast_confidence": 0.88},
     {"location": "New York, NY, USA", "temperature": {"fahrenheit": 75.001, "celsius": 23.889}, "relative_humidity_pct": 58.9, "sky_condition": "Clear Sky", "wind": {"speed_mph": 5.1, "direction_deg": 310}, "uv_index": 7, "aqi": 35, "forecast_confidence": 0.95},
@@ -69,7 +65,6 @@ GITHUB_BASELINE_ISSUES = [
 ]
 
 GITHUB_DRIFTED_ISSUES = [
-    # After GitHub API v5: labels now objects, new fields: reactions, draft, linked_pr
     {"id": "I_kwABC", "number": 142, "title": "Fix login timeout", "status": "OPEN", "labels": {"nodes": [{"name": "bug", "color": "d73a4a"}]}, "comments": {"totalCount": 3}, "reactions": {"THUMBS_UP": 2}, "createdAt": "2024-03-01T00:00:00Z", "linkedPullRequests": {"nodes": []}},
     {"id": "I_kwDEF", "number": 143, "title": "Add dark mode", "status": "OPEN", "labels": {"nodes": [{"name": "feature", "color": "0075ca"}]}, "comments": {"totalCount": 12}, "reactions": {"THUMBS_UP": 5, "HEART": 3}, "createdAt": "2024-03-05T00:00:00Z", "linkedPullRequests": {"nodes": [{"number": 201}]}},
 ]
@@ -96,7 +91,6 @@ class DriftScenario:
 
         if phase == "baseline":
             tmpl = random.choice(self.baseline_templates)
-            # Add slight variance to keep baseline realistic
             return self._add_noise(json.dumps(tmpl))
 
         elif phase == "drifted":
@@ -104,7 +98,6 @@ class DriftScenario:
             return self._add_noise(json.dumps(tmpl))
 
         elif phase == "transition":
-            # Mix baseline and drifted to simulate gradual change
             if random.random() < 0.5:
                 tmpl = random.choice(self.baseline_templates)
             else:
@@ -115,7 +108,6 @@ class DriftScenario:
         """Add realistic variation (timestamps, IDs) without changing semantics."""
         try:
             d = json.loads(text)
-            # Randomly vary numeric values slightly
             for k, v in d.items():
                 if isinstance(v, float) and abs(v) < 1000:
                     d[k] = round(v + random.gauss(0, 0.5), 2)
@@ -141,7 +133,7 @@ SCENARIOS = {
         tool_name="query_users",
         baseline_templates=DB_BASELINE_RECORDS,
         drifted_templates=DB_DRIFTED_RECORDS,
-        drift_description="Database migration renamed user_id→account_id, split mrr into nested currency object, changed date format to ISO 8601."
+        drift_description="Database migration renamed user_id->account_id, split mrr into nested currency object, changed date format to ISO 8601."
     ),
     "weather_precision_change": DriftScenario(
         server_id="weather-mcp-server",

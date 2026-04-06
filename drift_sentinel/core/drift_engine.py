@@ -7,12 +7,15 @@ import numpy as np
 import json
 import time
 import hashlib
+import logging
 from datetime import datetime, timedelta
 from typing import Optional
 from dataclasses import dataclass, field, asdict
 from collections import deque
 import sqlite3
 import os
+
+logger = logging.getLogger("drift_sentinel.engine")
 
 # ---------------------------------------------------------------------------
 # Data structures
@@ -45,8 +48,9 @@ class DriftAlert:
     details: dict = field(default_factory=dict)
 
     @property
-    def severity_color(self):
-        return {"low": "🟡", "medium": "🟠", "high": "🔴", "critical": "💀"}[self.severity]
+    def severity_color(self) -> str:
+        colors = {"low": "\U0001f7e1", "medium": "\U0001f7e0", "high": "\U0001f534", "critical": "\U0001f480"}
+        return colors[self.severity]
 
 
 @dataclass
@@ -69,7 +73,8 @@ class EmbeddingEngine:
         self.model_name = model_name
         self._model = None
         self._vectorizer = None
-        self._use_sbert = False
+        self._use_sbert: bool = False
+        self._embedding_dim: int = 384
         self._init_model()
 
     def _init_model(self):
@@ -77,14 +82,19 @@ class EmbeddingEngine:
             from sentence_transformers import SentenceTransformer
             self._model = SentenceTransformer(self.model_name)
             self._use_sbert = True
-            print(f"[EmbeddingEngine] Using Sentence-BERT: {self.model_name}")
+            self._embedding_dim = self._model.get_sentence_embedding_dimension()
+            logger.info("Using Sentence-BERT: %s (dim=%d)", self.model_name, self._embedding_dim)
         except ImportError:
             from sklearn.feature_extraction.text import TfidfVectorizer
             self._vectorizer = TfidfVectorizer(max_features=256, ngram_range=(1, 2))
             self._svd = None
             self._fitted = False
             self._use_sbert = False
-            print("[EmbeddingEngine] Fallback: TF-IDF + SVD (install sentence-transformers for production)")
+            self._embedding_dim = 32
+            logger.warning(
+                "sentence-transformers not installed, falling back to TF-IDF + SVD. "
+                "Install sentence-transformers for production use."
+            )
 
     def embed(self, text: str) -> np.ndarray:
         if self._use_sbert:
@@ -100,12 +110,16 @@ class EmbeddingEngine:
                 self._svd = TruncatedSVD(n_components=n_components)
                 self._svd.fit(tfidf)
                 self._fitted = True
+                self._embedding_dim = n_components
                 return self._svd.transform(tfidf)[0]
             tfidf = self._vectorizer.transform([text]).toarray()
             try:
                 return self._svd.transform(tfidf)[0]
             except Exception:
-                return np.random.randn(32)
+                logger.warning(
+                    "TF-IDF embedding failed for text (len=%d), returning zero vector", len(text)
+                )
+                return np.zeros(self._embedding_dim)
 
     def embed_batch(self, texts: list) -> np.ndarray:
         if self._use_sbert:
@@ -123,9 +137,9 @@ def calculate_psi(baseline_embeddings: np.ndarray,
                   n_bins: int = 10) -> float:
     """
     Population Stability Index on the first principal component of embeddings.
-    PSI < 0.1  → stable
-    PSI 0.1-0.2 → moderate drift
-    PSI > 0.2  → significant drift
+    PSI < 0.1  -> stable
+    PSI 0.1-0.2 -> moderate drift
+    PSI > 0.2  -> significant drift
     """
     if len(baseline_embeddings) < 5 or len(window_embeddings) < 3:
         return 0.0
@@ -162,7 +176,7 @@ def cosine_drift_score(baseline_embeddings: np.ndarray,
                        window_embeddings: np.ndarray) -> float:
     """
     Average cosine distance from baseline centroid to window centroid.
-    Returns value in [0, 1] — higher = more drift.
+    Returns value in [0, 1] -- higher = more drift.
     """
     if len(baseline_embeddings) == 0 or len(window_embeddings) == 0:
         return 0.0
@@ -180,12 +194,12 @@ def cosine_drift_score(baseline_embeddings: np.ndarray,
 
 
 # ---------------------------------------------------------------------------
-# Drift Detector — main class
+# Drift Detector -- main class
 # ---------------------------------------------------------------------------
 
 class DriftDetector:
     SEVERITY_THRESHOLDS = {
-        # (psi_threshold, cosine_threshold) → severity
+        # (psi_threshold, cosine_threshold) -> severity
         "critical": (0.5, 0.4),
         "high":     (0.3, 0.25),
         "medium":   (0.15, 0.12),
@@ -205,7 +219,7 @@ class DriftDetector:
         self.min_baseline_samples = min_baseline_samples
 
         self.embedder = EmbeddingEngine(embedding_model)
-        self._recent_embeddings: dict[str, deque] = {}  # key → deque of np arrays
+        self._recent_embeddings: dict[str, deque] = {}  # key -> deque of np arrays
         self._alerts: list[DriftAlert] = []
         self._init_db()
 

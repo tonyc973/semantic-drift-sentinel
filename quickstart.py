@@ -1,16 +1,13 @@
 """
-Drift Sentinel — Quickstart Demo
+Drift Sentinel -- Quickstart Demo
 Run this to see semantic drift detection in action without any MCP servers.
 Simulates 4 real-world drift scenarios with console output.
 """
 
-import sys, os
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-
 import time
-import json
-from core.drift_engine import DriftDetector, ToolResponse
-from demo.simulation import SCENARIOS, run_simulation
+from drift_sentinel.core.drift_engine import DriftDetector, ToolResponse
+from drift_sentinel.demo.simulation import SCENARIOS, run_simulation
+import os
 
 COLORS = {
     "reset": "\033[0m", "bold": "\033[1m",
@@ -25,44 +22,44 @@ def c(color, text):
     return f"{COLORS.get(color,'')}{text}{COLORS['reset']}"
 
 def print_header():
-    print("\n" + "═"*65)
-    print(c("cyan", c("bold", " DRIFT SENTINEL — Semantic Drift Detection for MCP Tool Chains")))
-    print("═"*65)
+    print("\n" + "="*65)
+    print(c("cyan", c("bold", " DRIFT SENTINEL -- Semantic Drift Detection for MCP Tool Chains")))
+    print("="*65)
     print(c("gray", " Monitoring: Sentence-BERT embeddings + PSI + Cosine distance"))
     print(c("gray", " Mode: Quickstart simulation (4 real-world scenarios)"))
-    print("═"*65 + "\n")
+    print("="*65 + "\n")
 
 def print_alert(alert, call_num):
     sev_colors = {"low": "yellow", "medium": "orange", "high": "red", "critical": "purple"}
-    sev_icons  = {"low": "⚠", "medium": "⚠⚠", "high": "🚨", "critical": "💀"}
+    sev_icons  = {"low": "!", "medium": "!!", "high": "!!!", "critical": "CRIT"}
     sc = sev_colors.get(alert.severity, "red")
     si = sev_icons.get(alert.severity, "!")
 
-    print("\n" + c(sc, "┌" + "─"*60 + "┐"))
-    print(c(sc, f"│  {si} DRIFT ALERT [{alert.severity.upper()}]" + " "*(55-len(alert.severity)) + "│"))
-    print(c(sc, "│" + " "*62 + "│"))
-    print(c(sc, f"│  Tool:   {alert.tool_name:<52}│"))
-    print(c(sc, f"│  Server: {alert.server_id:<52}│"))
-    print(c(sc, f"│  Call #: {call_num:<52}│"))
-    print(c(sc, "│" + " "*62 + "│"))
-    psi_bar   = "█" * min(int(alert.psi_score * 20), 20)
-    cos_bar   = "█" * min(int(alert.drift_score * 20), 20)
-    print(c(sc, f"│  PSI:    {alert.psi_score:.4f}  [{psi_bar:<20}]              │"))
-    print(c(sc, f"│  Cosine: {alert.drift_score:.4f}  [{cos_bar:<20}]              │"))
-    print(c(sc, "└" + "─"*60 + "┘"))
+    print("\n" + c(sc, "+" + "-"*60 + "+"))
+    print(c(sc, f"|  {si} DRIFT ALERT [{alert.severity.upper()}]" + " "*(48-len(alert.severity)-len(si)) + "|"))
+    print(c(sc, "|" + " "*62 + "|"))
+    print(c(sc, f"|  Tool:   {alert.tool_name:<52}|"))
+    print(c(sc, f"|  Server: {alert.server_id:<52}|"))
+    print(c(sc, f"|  Call #: {call_num:<52}|"))
+    print(c(sc, "|" + " "*62 + "|"))
+    psi_bar   = "#" * min(int(alert.psi_score * 20), 20)
+    cos_bar   = "#" * min(int(alert.drift_score * 20), 20)
+    print(c(sc, f"|  PSI:    {alert.psi_score:.4f}  [{psi_bar:<20}]              |"))
+    print(c(sc, f"|  Cosine: {alert.drift_score:.4f}  [{cos_bar:<20}]              |"))
+    print(c(sc, "+" + "-"*60 + "+"))
 
 def print_scenario_start(name, scenario):
-    print(c("blue", "\n" + "─"*65))
+    print(c("blue", "\n" + "-"*65))
     print(c("bold", f"  Scenario: {c('cyan', name)}"))
     print(c("gray",  f"  Tool:     {scenario.tool_name} @ {scenario.server_id}"))
     print(c("gray",  f"  Drift:    {scenario.drift_description[:60]}..."))
-    print(c("blue",  "─"*65))
+    print(c("blue",  "-"*65))
 
 def print_phase_transition(phase, call_num):
     phase_styles = {
-        "baseline":   ("green",  "● BASELINE   — building embedding baseline"),
-        "transition": ("yellow", "⟳ TRANSITION — gradual drift begins injecting"),
-        "drifted":    ("red",    "⚡ DRIFTED    — tool output fully changed"),
+        "baseline":   ("green",  "BASELINE   -- building embedding baseline"),
+        "transition": ("yellow", "TRANSITION -- gradual drift begins injecting"),
+        "drifted":    ("red",    "DRIFTED    -- tool output fully changed"),
     }
     col, label = phase_styles.get(phase, ("gray", phase))
     print(f"\n  {c(col, label)}  {c('gray', f'(call #{call_num})')}")
@@ -135,25 +132,25 @@ def run_demo():
         }
 
         if scenario_alerts > 0:
-            print(c("green", f"\n  ✓ Drift detected after {first_alert_call} calls — {scenario_alerts} alerts fired"))
+            print(c("green", f"\n  * Drift detected after {first_alert_call} calls -- {scenario_alerts} alerts fired"))
         else:
-            print(c("yellow", f"\n  ⚠ No drift detected (may need more calls for baseline)"))
+            print(c("yellow", f"\n  ? No drift detected (may need more calls for baseline)"))
 
     # Summary
-    print("\n\n" + "═"*65)
+    print("\n\n" + "="*65)
     print(c("bold", c("cyan", " SUMMARY")))
-    print("═"*65)
+    print("="*65)
     print(f"  Total tool calls intercepted: {c('cyan', str(total_calls))}")
     print(f"  Total drift alerts fired:     {c('red', str(total_alerts))}")
     print(f"  Alert rate:                   {c('yellow', f'{total_alerts/max(1,total_calls)*100:.1f}%')}")
     print()
 
     for sname, r in results_by_scenario.items():
-        status = c("green", "✓ CAUGHT") if r["alerts"] > 0 else c("yellow", "⚪ MISSED")
-        first = f"call #{r['first_alert_call']}" if r["first_alert_call"] else "—"
+        status = c("green", "CAUGHT") if r["alerts"] > 0 else c("yellow", "MISSED")
+        first = f"call #{r['first_alert_call']}" if r["first_alert_call"] else "--"
         print(f"  {status}  {sname:<35} {c('gray', f'first alert: {first}')}")
 
-    print("═"*65)
+    print("="*65)
 
     print("\n" + c("green", c("bold", " Tool statuses:")))
     for s in detector.get_tool_status():
@@ -167,7 +164,7 @@ def run_demo():
             sev_label, tool_col, c("yellow", psi_val), c("orange", cos_val)))
 
     print("\n" + c("gray", " Baseline DB saved to: ") + c("cyan", db_path))
-    print(c("gray", " Dashboard: run  python dashboard/api_server.py  then open http://localhost:8765"))
+    print(c("gray", " Dashboard: run  python -m drift_sentinel.dashboard.api_server  then open http://localhost:8765"))
     print()
 
 

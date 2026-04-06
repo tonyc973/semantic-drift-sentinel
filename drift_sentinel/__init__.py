@@ -1,0 +1,36 @@
+"""
+Drift Sentinel - Semantic Drift Detection for MCP Agent Tool Chains
+
+Monitors tool output drift in AI agent pipelines using embedding-based
+statistical analysis (PSI + cosine distance).
+"""
+
+from drift_sentinel.core.drift_engine import (
+    DriftDetector,
+    DriftAlert,
+    ToolResponse,
+    ToolBaseline,
+    EmbeddingEngine,
+    calculate_psi,
+    cosine_drift_score,
+)
+from drift_sentinel.middleware.mcp_interceptor import (
+    MCPDriftMiddleware,
+    WrappedMCPClient,
+    create_alert_webhook_forwarder,
+)
+
+__version__ = "0.1.0"
+
+__all__ = [
+    "DriftDetector",
+    "DriftAlert",
+    "ToolResponse",
+    "ToolBaseline",
+    "EmbeddingEngine",
+    "MCPDriftMiddleware",
+    "WrappedMCPClient",
+    "calculate_psi",
+    "cosine_drift_score",
+    "create_alert_webhook_forwarder",
+]

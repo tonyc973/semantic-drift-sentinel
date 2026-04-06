@@ -179,7 +179,7 @@ detector = DriftDetector(
 
 ## Roadmap
 
-- [ ] Async streaming interceptor for high-throughput pipelines
+- [x] Async streaming interceptor for high-throughput pipelines
 - [ ] Schema-level structural diffing (field add/remove detection)  
 - [ ] Per-tool embedding model selection (domain-specific)
 - [ ] Grafana dashboard template

@@ -19,6 +19,9 @@ from drift_sentinel.middleware.mcp_interceptor import (
     WrappedMCPClient,
     create_alert_webhook_forwarder,
 )
+from drift_sentinel.middleware.async_streaming import (
+    AsyncStreamingInterceptor,
+)
 
 __version__ = "0.1.0"
 
@@ -30,6 +33,7 @@ __all__ = [
     "EmbeddingEngine",
     "MCPDriftMiddleware",
     "WrappedMCPClient",
+    "AsyncStreamingInterceptor",
     "calculate_psi",
     "cosine_drift_score",
     "create_alert_webhook_forwarder",

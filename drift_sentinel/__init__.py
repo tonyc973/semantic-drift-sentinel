@@ -14,6 +14,13 @@ from drift_sentinel.core.drift_engine import (
     calculate_psi,
     cosine_drift_score,
 )
+from drift_sentinel.core.schema_diff import (
+    SchemaTracker,
+    SchemaDiff,
+    FieldChange,
+    extract_schema,
+    diff_schemas,
+)
 from drift_sentinel.middleware.mcp_interceptor import (
     MCPDriftMiddleware,
     WrappedMCPClient,
@@ -34,6 +41,11 @@ __all__ = [
     "MCPDriftMiddleware",
     "WrappedMCPClient",
     "AsyncStreamingInterceptor",
+    "SchemaTracker",
+    "SchemaDiff",
+    "FieldChange",
+    "extract_schema",
+    "diff_schemas",
     "calculate_psi",
     "cosine_drift_score",
     "create_alert_webhook_forwarder",

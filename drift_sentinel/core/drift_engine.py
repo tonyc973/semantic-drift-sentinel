@@ -15,6 +15,8 @@ from collections import deque
 import sqlite3
 import os
 
+from drift_sentinel.core.schema_diff import SchemaTracker, SchemaDiff
+
 logger = logging.getLogger("drift_sentinel.engine")
 
 # ---------------------------------------------------------------------------
@@ -211,14 +213,19 @@ class DriftDetector:
                  baseline_window: int = 50,
                  detection_window: int = 20,
                  min_baseline_samples: int = 10,
-                 embedding_model: str = "all-MiniLM-L6-v2"):
+                 embedding_model: str = "all-MiniLM-L6-v2",
+                 enable_schema_diff: bool = True):
 
         self.db_path = db_path
         self.baseline_window = baseline_window
         self.detection_window = detection_window
         self.min_baseline_samples = min_baseline_samples
+        self.enable_schema_diff = enable_schema_diff
 
         self.embedder = EmbeddingEngine(embedding_model)
+        self.schema_tracker = SchemaTracker(
+            min_observations=min_baseline_samples,
+        ) if enable_schema_diff else None
         self._recent_embeddings: dict[str, deque] = {}  # key -> deque of np arrays
         self._alerts: list[DriftAlert] = []
         self._init_db()
@@ -322,10 +329,20 @@ class DriftDetector:
         """
         Main entry point. Call this for every tool response.
         Returns a DriftAlert if drift is detected, else None.
+
+        Runs two complementary detection strategies:
+          1. Embedding-based (PSI + cosine) — catches semantic drift
+          2. Schema-based (structural diff) — catches shape changes
+        Either can trigger an alert independently.
         """
         key = self._tool_key(response.tool_name, response.server_id)
 
-        # Embed the response
+        # --- Schema-level structural diffing ---
+        schema_diff: Optional[SchemaDiff] = None
+        if self.schema_tracker is not None:
+            schema_diff = self.schema_tracker.observe(key, response.content)
+
+        # --- Embedding-based detection ---
         embedding = self.embedder.embed(response.content)
 
         # Store in memory window
@@ -352,24 +369,80 @@ class DriftDetector:
             if n >= self.min_baseline_samples:
                 self._save_baseline(key, response.tool_name, response.server_id,
                                     window[:self.min_baseline_samples], time.time())
+            # Even without embedding baseline, schema diff alone can trigger alert
+            if schema_diff and schema_diff.has_changes:
+                return self._build_alert(
+                    response, psi=0.0, cosine=0.0,
+                    severity=schema_diff.severity,
+                    baseline_size=0, schema_diff=schema_diff,
+                )
             return None  # not enough data yet
 
         baseline_embs, _ = baseline_data
         baseline_arr = np.array(baseline_embs)
 
-        # Need enough recent data for detection
+        # Need enough recent data for embedding detection
         if n < self.detection_window:
+            # But schema diff can still fire early
+            if schema_diff and schema_diff.has_changes:
+                return self._build_alert(
+                    response, psi=0.0, cosine=0.0,
+                    severity=schema_diff.severity,
+                    baseline_size=len(baseline_embs), schema_diff=schema_diff,
+                )
             return None
 
         recent_arr = np.array(window[-self.detection_window:])
 
-        # Calculate drift metrics
+        # Calculate embedding drift metrics
         psi = calculate_psi(baseline_arr, recent_arr)
         cosine = cosine_drift_score(baseline_arr, recent_arr)
-        severity = self._determine_severity(psi, cosine)
+        embedding_severity = self._determine_severity(psi, cosine)
+
+        # Combine severities: take the worse of embedding vs schema
+        schema_severity = schema_diff.severity if schema_diff else "none"
+        severity = self._worse_severity(embedding_severity, schema_severity)
 
         if severity == "none":
             return None
+
+        return self._build_alert(
+            response, psi=psi, cosine=cosine,
+            severity=severity, baseline_size=len(baseline_embs),
+            schema_diff=schema_diff,
+        )
+
+    _SEVERITY_ORDER = ["none", "low", "medium", "high", "critical"]
+
+    def _worse_severity(self, a: str, b: str) -> str:
+        """Return the more severe of two severity levels."""
+        return a if self._SEVERITY_ORDER.index(a) >= self._SEVERITY_ORDER.index(b) else b
+
+    def _build_alert(self, response: ToolResponse, psi: float, cosine: float,
+                     severity: str, baseline_size: int,
+                     schema_diff: Optional[SchemaDiff] = None) -> DriftAlert:
+        """Construct, store, and return a DriftAlert."""
+        details: dict = {
+            "psi": round(psi, 4),
+            "cosine_distance": round(cosine, 4),
+            "baseline_samples": baseline_size,
+            "detection_window": self.detection_window,
+        }
+        if schema_diff and schema_diff.has_changes:
+            details["schema_diff"] = {
+                "summary": schema_diff.summary,
+                "severity": schema_diff.severity,
+                "added": [c.path for c in schema_diff.added_fields],
+                "removed": [c.path for c in schema_diff.removed_fields],
+                "type_changed": [
+                    {"path": c.path, "from": c.baseline_type, "to": c.observed_type}
+                    for c in schema_diff.type_changes
+                ],
+                "possible_renames": [
+                    {"from": c.rename_from, "to": c.path, "confidence": c.confidence}
+                    for c in schema_diff.possible_renames
+                ],
+            }
 
         alert = DriftAlert(
             tool_name=response.tool_name,
@@ -378,16 +451,12 @@ class DriftDetector:
             psi_score=psi,
             severity=severity,
             timestamp=time.time(),
-            baseline_size=len(baseline_embs),
+            baseline_size=baseline_size,
             window_size=self.detection_window,
-            details={
-                "psi": round(psi, 4),
-                "cosine_distance": round(cosine, 4),
-                "baseline_samples": len(baseline_embs),
-                "detection_window": self.detection_window,
-            }
+            details=details,
         )
         self._alerts.append(alert)
+        key = self._tool_key(response.tool_name, response.server_id)
         self._save_alert(alert, key)
         return alert
 
@@ -402,6 +471,9 @@ class DriftDetector:
                         (time.time(), key))
             conn.commit()
             conn.close()
+        # Also reset the schema baseline so it re-learns the new structure
+        if self.schema_tracker is not None:
+            self.schema_tracker.reset_baseline(key)
 
     def get_tool_status(self) -> list[dict]:
         """Return status summary for all monitored tools."""

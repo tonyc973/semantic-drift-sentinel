@@ -129,6 +129,139 @@ class EmbeddingEngine:
 
 
 # ---------------------------------------------------------------------------
+# Embedding Registry — per-tool model selection with shared model caching
+# ---------------------------------------------------------------------------
+
+class EmbeddingRegistry:
+    """
+    Manages per-tool embedding model assignment.
+
+    Models are loaded lazily and cached — if multiple tools use the same model,
+    only one copy is loaded into memory.
+
+    Usage:
+        registry = EmbeddingRegistry(default_model="all-MiniLM-L6-v2")
+
+        # Assign domain-specific models to specific tools
+        registry.set_model("github-mcp::list_issues", "all-MiniLM-L6-v2")
+        registry.set_model("postgres-mcp::query_users", "all-mpnet-base-v2")
+
+        # Match by server (all tools on a server) or by pattern
+        registry.set_model("slack-mcp::*", "paraphrase-MiniLM-L3-v2")
+
+        # Get the right embedder for a tool
+        embedder = registry.get_embedder("slack-mcp::get_threads")
+        # -> returns the paraphrase-MiniLM-L3-v2 engine (matched via wildcard)
+
+    Parameters
+    ----------
+    default_model : str
+        The model used for any tool without a specific assignment.
+    tool_model_map : dict, optional
+        Initial mapping of tool keys or patterns to model names.
+        Keys can be:
+          - Exact: "server_id::tool_name"
+          - Server wildcard: "server_id::*"
+          - Tool wildcard: "*::tool_name"
+    """
+
+    def __init__(self,
+                 default_model: str = "all-MiniLM-L6-v2",
+                 tool_model_map: Optional[dict[str, str]] = None):
+        self.default_model = default_model
+        self._tool_model_map: dict[str, str] = dict(tool_model_map or {})
+        self._cache: dict[str, EmbeddingEngine] = {}
+        # Resolved cache: tool_key -> model_name (avoids re-matching patterns)
+        self._resolved: dict[str, str] = {}
+
+    def set_model(self, tool_key_or_pattern: str, model_name: str) -> None:
+        """
+        Assign a model to a tool key or pattern.
+
+        Patterns:
+          - "server_id::tool_name" — exact match
+          - "server_id::*"         — all tools on a server
+          - "*::tool_name"         — a tool name across all servers
+        """
+        self._tool_model_map[tool_key_or_pattern] = model_name
+        # Invalidate resolved cache for entries that might be affected
+        self._resolved.clear()
+
+    def remove_model(self, tool_key_or_pattern: str) -> None:
+        """Remove a model assignment."""
+        self._tool_model_map.pop(tool_key_or_pattern, None)
+        self._resolved.clear()
+
+    def resolve_model(self, tool_key: str) -> str:
+        """
+        Resolve which model a tool_key should use.
+
+        Priority:
+          1. Exact match: "server_id::tool_name"
+          2. Server wildcard: "server_id::*"
+          3. Tool wildcard: "*::tool_name"
+          4. Default model
+        """
+        if tool_key in self._resolved:
+            return self._resolved[tool_key]
+
+        model = self._match(tool_key)
+        self._resolved[tool_key] = model
+        return model
+
+    def _match(self, tool_key: str) -> str:
+        # 1. Exact match
+        if tool_key in self._tool_model_map:
+            return self._tool_model_map[tool_key]
+
+        # Parse "server_id::tool_name"
+        parts = tool_key.split("::", 1)
+        if len(parts) == 2:
+            server_id, tool_name = parts
+
+            # 2. Server wildcard
+            server_pattern = f"{server_id}::*"
+            if server_pattern in self._tool_model_map:
+                return self._tool_model_map[server_pattern]
+
+            # 3. Tool wildcard
+            tool_pattern = f"*::{tool_name}"
+            if tool_pattern in self._tool_model_map:
+                return self._tool_model_map[tool_pattern]
+
+        # 4. Default
+        return self.default_model
+
+    def get_embedder(self, tool_key: str) -> EmbeddingEngine:
+        """Get the EmbeddingEngine for a tool key, loading from cache if possible."""
+        model_name = self.resolve_model(tool_key)
+        if model_name not in self._cache:
+            logger.info("Loading embedding model '%s' for %s", model_name, tool_key)
+            self._cache[model_name] = EmbeddingEngine(model_name)
+        return self._cache[model_name]
+
+    @property
+    def loaded_models(self) -> list[str]:
+        """Return list of model names currently loaded in memory."""
+        return list(self._cache.keys())
+
+    @property
+    def assignments(self) -> dict[str, str]:
+        """Return a copy of the current tool-to-model assignments."""
+        return dict(self._tool_model_map)
+
+    def get_stats(self) -> dict:
+        """Return registry statistics."""
+        return {
+            "default_model": self.default_model,
+            "assignments": len(self._tool_model_map),
+            "models_loaded": len(self._cache),
+            "loaded_models": self.loaded_models,
+            "resolved_cache_size": len(self._resolved),
+        }
+
+
+# ---------------------------------------------------------------------------
 # PSI Calculator
 # ---------------------------------------------------------------------------
 
@@ -211,14 +344,36 @@ class DriftDetector:
                  baseline_window: int = 50,
                  detection_window: int = 20,
                  min_baseline_samples: int = 10,
-                 embedding_model: str = "all-MiniLM-L6-v2"):
+                 embedding_model: str = "all-MiniLM-L6-v2",
+                 tool_model_map: Optional[dict[str, str]] = None):
+        """
+        Parameters
+        ----------
+        embedding_model : str
+            Default SBERT model for all tools.
+        tool_model_map : dict, optional
+            Per-tool or per-server model overrides. Keys can be:
+              - "server_id::tool_name" (exact)
+              - "server_id::*" (all tools on a server)
+              - "*::tool_name" (a tool across all servers)
 
+            Example:
+                tool_model_map={
+                    "github-mcp::*": "all-mpnet-base-v2",
+                    "postgres-mcp::query_users": "all-MiniLM-L12-v2",
+                }
+        """
         self.db_path = db_path
         self.baseline_window = baseline_window
         self.detection_window = detection_window
         self.min_baseline_samples = min_baseline_samples
 
-        self.embedder = EmbeddingEngine(embedding_model)
+        self.embedding_registry = EmbeddingRegistry(
+            default_model=embedding_model,
+            tool_model_map=tool_model_map,
+        )
+        # Keep .embedder as the default for backward compatibility
+        self.embedder = self.embedding_registry.get_embedder("__default__")
         self._recent_embeddings: dict[str, deque] = {}  # key -> deque of np arrays
         self._alerts: list[DriftAlert] = []
         self._init_db()
@@ -325,8 +480,9 @@ class DriftDetector:
         """
         key = self._tool_key(response.tool_name, response.server_id)
 
-        # Embed the response
-        embedding = self.embedder.embed(response.content)
+        # Embed the response (using per-tool model if configured)
+        embedder = self.embedding_registry.get_embedder(key)
+        embedding = embedder.embed(response.content)
 
         # Store in memory window
         if key not in self._recent_embeddings:

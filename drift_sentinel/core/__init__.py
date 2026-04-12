@@ -4,6 +4,7 @@ from drift_sentinel.core.drift_engine import (
     ToolResponse,
     ToolBaseline,
     EmbeddingEngine,
+    EmbeddingRegistry,
     calculate_psi,
     cosine_drift_score,
 )
@@ -14,6 +15,7 @@ __all__ = [
     "ToolResponse",
     "ToolBaseline",
     "EmbeddingEngine",
+    "EmbeddingRegistry",
     "calculate_psi",
     "cosine_drift_score",
 ]
